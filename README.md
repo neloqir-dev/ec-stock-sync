@@ -237,8 +237,8 @@ pytest
 
 「楽天市場やYahoo!ショッピングも含めてそろえたい」「在庫の一部だけを各店舗に割り当てたい」「商品の登録や価格の変更もまとめて行いたい」といったご相談を承ります。
 
-- 連絡先: `(ここに連絡先を記載)`
-- クラウドソーシングのプロフィール: `(ここにURLを記載)`
+- 連絡先: [info@neloqir.com](mailto:info@neloqir.com)
+- ほかの作品: [https://neloqir-dev.github.io/](https://neloqir-dev.github.io/)
 
 ## ライセンス
 
