@@ -6,10 +6,14 @@
   <title>EC在庫の同期</title>
   <meta name="description" content="複数のネットショップの在庫数を自動でそろえ、売り越しや未登録の商品を知らせる画面です。">
   <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+1:wght@400;500;700;800&family=M+PLUS+1+Code:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-  <header class="site-header">
+  <header class="wire-head">
     <div class="wrap">
       <h1>EC在庫の同期</h1>
       <p class="updated" id="updated">読み込み中…</p>
@@ -30,6 +34,23 @@
     </p>
 
     <div id="content" hidden>
+      <section class="diagram" id="diagram" aria-labelledby="diagram-title">
+        <div class="diagram-head">
+          <h2 id="diagram-title">売れたら、ほかの店にも伝わる</h2>
+          <label class="diagram-pick">商品
+            <select id="diagram-sku"></select>
+          </label>
+        </div>
+        <div class="nodes" id="nodes"></div>
+        <div class="bus" id="bus" aria-hidden="true"></div>
+        <div class="hub" id="hub">
+          <span class="hub-label">共有在庫</span>
+          <span class="hub-value" id="hub-value">0</span>
+        </div>
+        <ul class="wire-log" id="wire-log" aria-live="polite"></ul>
+        <p class="diagram-note">店のボタンを押すと、その店で売れたことにします。実際は30分ごとの同期を、ここでは約1秒後に再現します。画面の中だけのデモで、下の表や実際の在庫は変わりません。</p>
+      </section>
+
       <section class="tiles" aria-label="現在のまとめ">
         <div class="tile"><span class="tile-label">同期している商品</span><span class="tile-value" id="tile-skus">–</span></div>
         <div class="tile"><span class="tile-label">店舗</span><span class="tile-value" id="tile-stores">–</span></div>
@@ -91,5 +112,6 @@
   </footer>
 
   <script src="app.js"></script>
+  <script src="demo.js"></script>
 </body>
 </html>
