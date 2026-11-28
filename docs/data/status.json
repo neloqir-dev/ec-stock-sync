@@ -1,0 +1,172 @@
+{
+  "mode": "sample",
+  "updated_at": "2026-11-28 08:30",
+  "applied": true,
+  "primary": "shop-a",
+  "stores": [
+    {
+      "id": "shop-a",
+      "name": "【サンプル】Shopifyの店"
+    },
+    {
+      "id": "shop-b",
+      "name": "【サンプル】BASEの店"
+    },
+    {
+      "id": "shop-c",
+      "name": "【サンプル】自社サイト"
+    }
+  ],
+  "skus": [
+    {
+      "sku": "CF-BLEND-1KG",
+      "name": "【サンプル】コーヒー豆 ブレンド 1kg",
+      "shared": 32,
+      "quantities": {
+        "shop-a": 32,
+        "shop-b": 32,
+        "shop-c": 32
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "CF-DECAF-500",
+      "name": "【サンプル】コーヒー豆 デカフェ 500g",
+      "shared": 8,
+      "quantities": {
+        "shop-a": 8,
+        "shop-b": 8,
+        "shop-c": 8
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "CF-DRIP-50",
+      "name": "【サンプル】ドリップバッグ 50個入",
+      "shared": 21,
+      "quantities": {
+        "shop-a": 21,
+        "shop-b": 21,
+        "shop-c": 21
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "GD-FILTER-100",
+      "name": "【サンプル】ペーパーフィルター 100枚",
+      "shared": 23,
+      "quantities": {
+        "shop-a": 23,
+        "shop-b": 23,
+        "shop-c": 23
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "GD-MILL-01",
+      "name": "【サンプル】手挽きミル",
+      "shared": 4,
+      "quantities": {
+        "shop-a": 4,
+        "shop-b": 4,
+        "shop-c": 4
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "GD-MUG-BK",
+      "name": "【サンプル】マグカップ 黒",
+      "shared": 5,
+      "quantities": {
+        "shop-a": 5,
+        "shop-b": 5,
+        "shop-c": 5
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "GD-MUG-WH",
+      "name": "【サンプル】マグカップ 白",
+      "shared": 7,
+      "quantities": {
+        "shop-a": 7,
+        "shop-b": 7,
+        "shop-c": 7
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "GD-SCALE-01",
+      "name": "【サンプル】コーヒースケール",
+      "shared": 2,
+      "quantities": {
+        "shop-a": 2,
+        "shop-b": null,
+        "shop-c": 2
+      },
+      "note": "未登録の店舗あり"
+    },
+    {
+      "sku": "GF-SET-A",
+      "name": "【サンプル】ギフトセット A",
+      "shared": 0,
+      "quantities": {
+        "shop-a": 0,
+        "shop-b": 0,
+        "shop-c": 0
+      },
+      "note": "在庫切れ"
+    },
+    {
+      "sku": "GF-SET-B",
+      "name": "【サンプル】ギフトセット B",
+      "shared": 0,
+      "quantities": {
+        "shop-a": 0,
+        "shop-b": 0,
+        "shop-c": null
+      },
+      "note": "未登録の店舗あり"
+    },
+    {
+      "sku": "TE-BLACK-100",
+      "name": "【サンプル】紅茶 ティーバッグ 100個入",
+      "shared": 11,
+      "quantities": {
+        "shop-a": 11,
+        "shop-b": 11,
+        "shop-c": 11
+      },
+      "note": "そろっています"
+    },
+    {
+      "sku": "TE-GREEN-100",
+      "name": "【サンプル】緑茶 ティーバッグ 100個入",
+      "shared": 12,
+      "quantities": {
+        "shop-a": 12,
+        "shop-b": 12,
+        "shop-c": 12
+      },
+      "note": "そろっています"
+    }
+  ],
+  "last_changes": [],
+  "pending": [],
+  "oversold": [],
+  "unregistered": [
+    {
+      "sku": "GD-SCALE-01",
+      "name": "【サンプル】コーヒースケール",
+      "store": "【サンプル】BASEの店"
+    },
+    {
+      "sku": "GF-SET-B",
+      "name": "【サンプル】ギフトセット B",
+      "store": "【サンプル】自社サイト"
+    }
+  ],
+  "failed": [],
+  "warning": "",
+  "stopped": ""
+}

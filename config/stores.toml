@@ -1,0 +1,41 @@
+# 在庫をそろえる店舗の設定
+#
+# primary … 最初にそろえるときに、基準にする店舗の id。
+#           初回は、この店舗の在庫数にほかの店舗を合わせます。
+primary = "shopify-main"
+
+# 店舗は2つ以上書きます。1店舗につき [[stores]] を1つ。
+#   id   … 管理用の名前(半角の英小文字・数字・ハイフン)。あとから変えないでください
+#   name … 画面と通知に出す店舗名
+#   type … shopify か base
+#
+# 同じ商品には、すべての店舗で同じ「商品コード(SKU)」を付けておく必要があります。
+#   Shopify … バリエーションの「SKU」
+#   BASE    … 商品の「商品コード」(種類がある商品は、種類ごとの商品コード)
+#
+# 秘密の値(Client ID など)は、ここには書きません。.env または GitHub Secrets に登録します。
+# 下は書き方の例です。実際の店舗に書きかえてください。
+
+[[stores]]
+id = "shopify-main"
+name = "Shopifyの店"
+type = "shopify"
+shop = "example-store.myshopify.com"
+# 在庫の保管場所(ロケーション)が複数ある場合だけ、そろえる場所のIDを書きます
+# location_id = "gid://shopify/Location/0000000000"
+
+[[stores]]
+id = "base-main"
+name = "BASEの店"
+type = "base"
+# BASE Developers のアプリに登録したコールバックURL
+redirect_uri = "https://example.com/callback"
+
+# 同じ種類の店舗を複数つなぐ場合は、店舗ごとに環境変数の名前を分けます
+# [[stores]]
+# id = "shopify-second"
+# name = "Shopifyの2号店"
+# type = "shopify"
+# shop = "example-second.myshopify.com"
+# client_id_env = "SHOPIFY2_CLIENT_ID"
+# client_secret_env = "SHOPIFY2_CLIENT_SECRET"

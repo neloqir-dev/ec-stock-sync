@@ -1,0 +1,86 @@
+name: 在庫の同期
+
+on:
+  schedule:
+    # 30分ごと。GitHubの混雑で数分〜数十分遅れることがあります
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stock-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_PAT: ${{ secrets.GH_PAT }}
+    steps:
+      - name: 設定を確認する
+        id: ready
+        env:
+          SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
+          BASE_CLIENT_ID: ${{ secrets.BASE_CLIENT_ID }}
+        run: |
+          if [ -z "$SHOPIFY_CLIENT_ID" ] && [ -z "$BASE_CLIENT_ID" ]; then
+            echo "::notice::店舗のAPIの情報が未登録のため、同期を行いません(Settings → Secrets で登録してください)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ready == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.ready.outputs.ready == 'true'
+        with:
+          python-version: "3.12"
+
+      - name: 在庫をそろえる
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          PYTHONPATH: src
+          SHOPIFY_CLIENT_ID: ${{ secrets.SHOPIFY_CLIENT_ID }}
+          SHOPIFY_CLIENT_SECRET: ${{ secrets.SHOPIFY_CLIENT_SECRET }}
+          BASE_CLIENT_ID: ${{ secrets.BASE_CLIENT_ID }}
+          BASE_CLIENT_SECRET: ${{ secrets.BASE_CLIENT_SECRET }}
+          BASE_REFRESH_TOKEN: ${{ secrets.BASE_REFRESH_TOKEN }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          SYNC_APPLY: ${{ vars.SYNC_APPLY }}
+        run: |
+          # 変数 SYNC_APPLY が on のときだけ、実際に在庫を書きかえる。それ以外は確認のみ
+          if [ "$SYNC_APPLY" = "on" ]; then
+            python -m stock_sync.main --apply
+          else
+            python -m stock_sync.main
+          fi
+
+      - name: BASEの新しいリフレッシュトークンを保存する
+        # BASEのトークンは使うたびに新しくなるため、次の回のために Secrets を更新する
+        if: always() && steps.ready.outputs.ready == 'true' && env.GH_PAT != ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -f .base_token.json ]; then
+            python -c "import json; print(next(iter(json.load(open('.base_token.json')).values())), end='')" \
+              | gh secret set BASE_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY"
+          fi
+
+      - name: 記録を保存する
+        if: always() && steps.ready.outputs.ready == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data data
+          if git diff --cached --quiet; then
+            echo "変更なし"
+          else
+            git commit -m "在庫の記録を更新 $(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M')"
+            git push
+          fi

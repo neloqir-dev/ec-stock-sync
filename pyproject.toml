@@ -1,0 +1,13 @@
+[project]
+name = "ec-stock-sync"
+version = "1.0.0"
+description = "複数のネットショップの在庫数を自動でそろえ、売り越しを防ぐ"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

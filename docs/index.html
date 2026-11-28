@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EC在庫の同期</title>
+  <meta name="description" content="複数のネットショップの在庫数を自動でそろえ、売り越しや未登録の商品を知らせる画面です。">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <h1>EC在庫の同期</h1>
+      <p class="updated" id="updated">読み込み中…</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="banner" id="sample-banner" hidden>
+      表示中のデータは<strong>架空のサンプル</strong>です。店舗名・商品名・在庫数は実在のものではありません。
+    </p>
+    <p class="banner banner-warn" id="stopped-banner" hidden></p>
+    <p class="banner banner-warn" id="warning-banner" hidden></p>
+    <p class="banner" id="no-data" hidden>
+      まだ記録がありません。最初の同期が終わると、ここに在庫の状況が表示されます。
+    </p>
+    <p class="banner banner-warn" id="load-error" hidden>
+      データを読み込めませんでした。時間をおいて再読み込みしてください。
+    </p>
+
+    <div id="content" hidden>
+      <section class="tiles" aria-label="現在のまとめ">
+        <div class="tile"><span class="tile-label">同期している商品</span><span class="tile-value" id="tile-skus">–</span></div>
+        <div class="tile"><span class="tile-label">店舗</span><span class="tile-value" id="tile-stores">–</span></div>
+        <div class="tile"><span class="tile-label">そろっていない在庫</span><span class="tile-value" id="tile-pending">–</span></div>
+        <div class="tile"><span class="tile-label">未登録の商品</span><span class="tile-value" id="tile-unregistered">–</span></div>
+      </section>
+
+      <section class="section stack" aria-labelledby="stock-title">
+        <div class="section-head">
+          <h2 id="stock-title">店舗ごとの在庫</h2>
+          <div class="chips" role="group" aria-label="商品のしぼり込み">
+            <button type="button" class="chip" data-filter="all" aria-pressed="true">すべて</button>
+            <button type="button" class="chip" data-filter="attention" aria-pressed="false">要確認</button>
+            <button type="button" class="chip" data-filter="out" aria-pressed="false">在庫切れ</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr id="stock-head"></tr></thead>
+            <tbody id="stock-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="stock-empty" hidden>当てはまる商品はありません。</p>
+      </section>
+
+      <section class="section" aria-labelledby="alerts-title">
+        <div class="section-head"><h2 id="alerts-title">人の確認が必要な出来事</h2></div>
+        <p class="hint">在庫より多く売れてしまった場合(売り越し)や、同期に失敗した場合に記録されます。</p>
+        <div class="table-wrap" id="alerts-wrap">
+          <table>
+            <thead><tr><th scope="col">日時</th><th scope="col">種類</th><th scope="col">商品</th><th scope="col">内容</th></tr></thead>
+            <tbody id="alerts-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="alerts-empty" hidden>記録はありません。</p>
+      </section>
+
+      <section class="section" aria-labelledby="changes-title">
+        <div class="section-head">
+          <h2 id="changes-title">最近の在庫の変更</h2>
+          <a class="button" href="data/changes.csv" download="stock-changes.csv">変更の履歴をCSVで保存</a>
+        </div>
+        <p class="hint">ある店舗で売れた分を、ほかの店舗に反映した記録です。新しい順に20件を表示しています。</p>
+        <div class="table-wrap" id="changes-wrap">
+          <table>
+            <thead><tr><th scope="col">日時</th><th scope="col">商品</th><th scope="col">店舗</th><th scope="col" class="num">在庫数</th><th scope="col">理由</th></tr></thead>
+            <tbody id="changes-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="changes-empty" hidden>変更の記録はまだありません。</p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>在庫は決まった間隔でそろえています。同期の合間に複数の店舗で同時に売れた場合は、売り越しとして記録されます。</p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

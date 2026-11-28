@@ -1,0 +1,280 @@
+"""定期実行の入口:各店舗の在庫を読む → そろえる数を計算 → 書き込む → 記録と通知。
+
+使い方:
+    python -m stock_sync.main                 # 確認のみ(何も書きかえない)
+    python -m stock_sync.main --apply         # 実際に在庫を書きかえる
+    python -m stock_sync.main --source sample --data-dir trial --state trial/state.json --apply --allow-large
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import dataclasses
+import json
+import logging
+import os
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from . import notify, sample_store
+from .config import build_stores, load_settings
+from .models import StaleError
+from .retry import describe_error
+from .sync import NOTE_OK, Change, Plan, SafetyStop, check_safety, make_plan, settle
+
+log = logging.getLogger("stock_sync")
+
+JST = ZoneInfo("Asia/Tokyo")
+REQUEST_INTERVAL_SECONDS = 0.6  # 書き込みのたびに空ける間隔
+CHANGE_FIELDS = ["日時", "SKU", "商品名", "店舗", "変更前", "変更後", "理由"]
+ALERT_FIELDS = ["日時", "種類", "SKU", "商品名", "内容"]
+RUN_LOG_FIELDS = ["実行日時", "取得元", "書き込み", "商品数", "変更", "持ち越し", "失敗", "メモ"]
+NOTE_PENDING = "ずれあり(未反映)"
+
+
+def load_dotenv(path: Path) -> None:
+    """手元で動かすとき用。.env の内容を環境変数に読み込む(設定済みの値は上書きしない)。"""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
+def read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def append_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
+    is_new = not path.exists()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8-sig" if is_new else "utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
+        if is_new:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
+def apply_changes(plan: Plan, stores: dict, sleep=time.sleep) -> tuple[list[Change], list[Change], list[tuple[Change, str]]]:
+    """計画どおりに在庫を書きかえる。戻り値は (成功, 持ち越し, 失敗と理由)。"""
+    done: list[Change] = []
+    carried: list[Change] = []
+    failed: list[tuple[Change, str]] = []
+    for index, change in enumerate(plan.changes):
+        if index > 0:
+            sleep(REQUEST_INTERVAL_SECONDS)
+        try:
+            stores[change.store_id].set_stock(change.item, change.after)
+            done.append(change)
+        except StaleError:
+            # 読んだあとに売れた、など。無理に上書きせず、次の回でそろえ直す
+            carried.append(change)
+        except Exception as error:  # noqa: BLE001 - 1件の失敗で残りを止めない
+            log.error("更新失敗: %s %s(%s)", change.store_id, change.sku, error)
+            failed.append((change, str(error) if isinstance(error, RuntimeError) else describe_error(error)))
+    return done, carried, failed
+
+
+def run(args: argparse.Namespace) -> int:
+    data_dir = Path(args.data_dir)
+    state_path = Path(args.state)
+    status_path = data_dir / "status.json"
+    now = args.now or datetime.now(JST).strftime("%Y-%m-%d %H:%M")
+    slack_url = os.environ.get("SLACK_WEBHOOK_URL", "")
+    discord_url = os.environ.get("DISCORD_WEBHOOK_URL", "")
+    site_url = os.environ.get("SITE_URL", "")
+
+    if args.source == "sample":
+        store_list = sample_store.create_stores(state_path.parent / "sample_stores")
+        primary = sample_store.PRIMARY
+        if not args.no_orders:
+            sample_store.simulate_orders(store_list, now)
+    else:
+        settings = load_settings(args.config)
+        store_list = build_stores(settings)
+        primary = settings.primary
+    stores = {store.id: store for store in store_list}
+    names = {store.id: store.name for store in store_list}
+
+    state = read_json(state_path)
+    if state.get("mode") != args.source:
+        state = {}  # サンプルと本番の記録を混ぜない
+
+    def finish(memo: str, stopped: str = "", code: int = 1) -> int:
+        """途中で止めるときの後始末(画面への表示・ログ・通知)。在庫は何も書きかえない。"""
+        status = read_json(status_path)
+        status.update({"mode": args.source, "updated_at": now, "stopped": stopped or memo})
+        data_dir.mkdir(parents=True, exist_ok=True)
+        status_path.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        append_csv(data_dir / "run_log.csv", RUN_LOG_FIELDS, [{
+            "実行日時": now, "取得元": args.source, "書き込み": "なし", "商品数": "", "変更": "0",
+            "持ち越し": "0", "失敗": "", "メモ": memo,
+        }])
+        message = notify.build_message(now, stopped=stopped or memo, site_url=site_url)
+        if message and not args.quiet:
+            notify.send(message, slack_url=slack_url, discord_url=discord_url)
+        return code
+
+    # 1店舗でも読めなかったら、何も書きかえない(読めなかった店舗を「在庫0」と誤解しないため)
+    stocks = {}
+    for store in store_list:
+        try:
+            stocks[store.id] = store.list_stock()
+            log.info("%s: %s 商品の在庫を読みました", store.name, len(stocks[store.id]))
+        except Exception as error:  # noqa: BLE001
+            reason = str(error) if isinstance(error, RuntimeError) else describe_error(error)
+            log.error("%s の在庫を読めませんでした(%s)", store.name, reason)
+            return finish(f"{store.name} の在庫を読めなかったため、同期を見送りました({reason})")
+
+    plan = make_plan(stocks, state, primary)
+    safety_message = ""
+    if not args.allow_large:
+        try:
+            check_safety(plan, state)
+        except SafetyStop as stop:
+            safety_message = str(stop)
+            if args.apply:
+                log.error("%s", safety_message)
+                return finish(safety_message, stopped=safety_message)
+
+    if args.apply:
+        # サンプルの店舗は通信しないので、間隔を空けない
+        wait = (lambda seconds: None) if args.source == "sample" else time.sleep
+        done, carried, failed = apply_changes(plan, stores, sleep=wait)
+        not_applied = carried + [change for change, _ in failed]
+        new_state = settle(plan, not_applied)
+        new_state["mode"] = args.source
+    else:
+        done, carried, failed = [], [], []
+        not_applied = list(plan.changes)
+        new_state = state
+
+    # まだそろっていない在庫は、画面には「今の実際の数」を出す
+    statuses = {status.sku: status for status in plan.statuses}
+    for change in not_applied:
+        status = statuses[change.sku]
+        status.quantities[change.store_id] = change.before
+        if status.note == NOTE_OK:
+            status.note = NOTE_PENDING
+
+    # 同じ「未登録」を毎回通知しないよう、知らせた分を覚えておく
+    known = set(map(tuple, state.get("notified_unregistered", [])))
+    current = {(sku, store_id) for sku, _, store_id in plan.unregistered}
+    fresh = [f"{name}({sku})→ {names[store_id]}" for sku, name, store_id in plan.unregistered if (sku, store_id) not in known]
+    if args.apply:
+        new_state["notified_unregistered"] = sorted(map(list, current))
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(new_state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+    def describe(change: Change) -> dict:
+        return {
+            "sku": change.sku, "name": change.name, "store": names[change.store_id],
+            "before": change.before, "after": change.after, "reason": change.reason,
+        }
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    status_path.write_text(
+        json.dumps(
+            {
+                "mode": args.source,
+                "updated_at": now,
+                "applied": bool(args.apply),
+                "primary": primary,
+                "stores": [{"id": store.id, "name": store.name} for store in store_list],
+                "skus": [dataclasses.asdict(status) for status in plan.statuses],
+                "last_changes": [describe(c) for c in done],
+                "pending": [describe(c) for c in not_applied],
+                "oversold": [{"sku": sku, "name": name, "short": short} for sku, name, short in plan.oversold],
+                "unregistered": [{"sku": sku, "name": name, "store": names[s]} for sku, name, s in plan.unregistered],
+                "failed": [dict(describe(c), error=reason) for c, reason in failed],
+                "warning": safety_message,
+                "stopped": "",
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if done:
+        append_csv(data_dir / "changes.csv", CHANGE_FIELDS, [{
+            "日時": now, "SKU": c.sku, "商品名": c.name, "店舗": names[c.store_id],
+            "変更前": str(c.before), "変更後": str(c.after), "理由": c.reason,
+        } for c in done])
+    alerts = [
+        {"日時": now, "種類": "売り越しの可能性", "SKU": sku, "商品名": name,
+         "内容": f"在庫より {short}個多く売れました。注文の確認が必要です"}
+        for sku, name, short in plan.oversold
+    ] + [
+        {"日時": now, "種類": "同期の失敗", "SKU": c.sku, "商品名": c.name, "内容": f"{names[c.store_id]}: {reason}"}
+        for c, reason in failed
+    ]
+    if alerts and args.apply:
+        append_csv(data_dir / "alerts.csv", ALERT_FIELDS, alerts)
+    append_csv(data_dir / "run_log.csv", RUN_LOG_FIELDS, [{
+        "実行日時": now, "取得元": args.source, "書き込み": "あり" if args.apply else "確認のみ",
+        "商品数": str(len(plan.statuses)), "変更": str(len(done) if args.apply else len(plan.changes)),
+        "持ち越し": str(len(carried)), "失敗": str(len(failed)), "メモ": safety_message,
+    }])
+
+    log.info(
+        "完了(%s): 商品 %s件 / 変更 %s件 / 持ち越し %s件 / 失敗 %s件",
+        "書き込みあり" if args.apply else "確認のみ", len(plan.statuses),
+        len(done) if args.apply else len(plan.changes), len(carried), len(failed),
+    )
+    for change in (done if args.apply else plan.changes):
+        log.info("  %s %s: %s → %s(%s)", names[change.store_id], change.sku, change.before, change.after, change.reason)
+
+    message = notify.build_message(
+        now,
+        oversold=[f"{name}({sku}): {short}個不足。注文の確認が必要です" for sku, name, short in plan.oversold],
+        unregistered=fresh if args.apply else [],
+        failed=[f"{names[c.store_id]} {c.name}({c.sku}): {reason}" for c, reason in failed],
+        site_url=site_url,
+    )
+    notify_failed: list[str] = []
+    if message and args.quiet:
+        log.info("通知の内容(--quiet のため送信しません):\n%s", message)
+    elif message:
+        notify_failed = notify.send(message, slack_url=slack_url, discord_url=discord_url)
+    return 1 if failed or notify_failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="EC在庫の同期")
+    parser.add_argument("--source", choices=["real", "sample"], default="real")
+    parser.add_argument("--config", default="config/stores.toml")
+    parser.add_argument("--data-dir", default="docs/data")
+    parser.add_argument("--state", default="data/state.json", help="前回そろえたときの在庫数の記録")
+    parser.add_argument("--apply", action="store_true", help="実際に在庫を書きかえる(付けなければ確認のみ)")
+    parser.add_argument("--allow-large", action="store_true", help="一度に多くの商品が変わる場合も、止めずに実行する")
+    parser.add_argument("--now", help="記録する日時(YYYY-MM-DD HH:MM)。省略時は現在(日本時間)")
+    parser.add_argument("--quiet", action="store_true", help="通知を送らず内容だけ表示する")
+    parser.add_argument("--no-orders", action="store_true", help="サンプルで、注文の再現をしない")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    load_dotenv(Path(".env"))
+
+    try:
+        return run(args)
+    except Exception as error:  # noqa: BLE001 - 想定外の失敗も通知してから終了する
+        log.exception("処理が途中で止まりました")
+        if not args.quiet:
+            notify.send(
+                f"【在庫の同期】処理が途中で止まりました\n{error if isinstance(error, ValueError) else describe_error(error)}",
+                slack_url=os.environ.get("SLACK_WEBHOOK_URL", ""),
+                discord_url=os.environ.get("DISCORD_WEBHOOK_URL", ""),
+            )
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
