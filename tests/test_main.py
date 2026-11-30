@@ -61,7 +61,7 @@ def test_apply_propagates_sales_to_every_store(tmp_path):
     assert [(c["店舗"], c["変更前"], c["変更後"]) for c in changes] == [
         ("【サンプル】Shopifyの店", "22", "21"),
         ("【サンプル】BASEの店", "24", "21"),
-        ("【サンプル】自社サイト", "23", "21"),
+        ("【サンプル】Shopifyの2号店", "23", "21"),
     ]
     assert all(c["日時"] == "2026-11-27 09:30" and c["理由"] == "ほかの店舗で売れた分を反映" for c in changes)
     status = status_of(tmp_path)
@@ -93,7 +93,7 @@ def test_overselling_is_recorded_as_an_alert(tmp_path):
 def test_unregistered_products_are_listed(tmp_path):
     run(tmp_path, "--apply")
     unregistered = {(u["sku"], u["store"]) for u in status_of(tmp_path)["unregistered"]}
-    assert unregistered == {("GD-SCALE-01", "【サンプル】BASEの店"), ("GF-SET-B", "【サンプル】自社サイト")}
+    assert unregistered == {("GD-SCALE-01", "【サンプル】BASEの店"), ("GF-SET-B", "【サンプル】Shopifyの2号店")}
 
 
 def test_large_first_sync_is_stopped_until_allowed(tmp_path, monkeypatch):
@@ -114,7 +114,7 @@ def test_unreadable_store_stops_the_whole_sync(tmp_path, monkeypatch):
 
     def broken(self):
         if self.id == "shop-c":
-            raise StoreError("自社サイト: APIがエラーを返しました(HTTP 500)")
+            raise StoreError("Shopifyの2号店: APIがエラーを返しました(HTTP 500)")
         return original(self)
 
     original = sample_store.SampleStore.list_stock

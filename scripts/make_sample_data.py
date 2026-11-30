@@ -36,7 +36,7 @@ def main() -> None:
         now = (START + timedelta(minutes=30 * number)).strftime("%Y-%m-%d %H:%M")
         sample_store.simulate_orders(stores, now, skip=scripted)
         if number == 30:
-            stores[2].sell("GF-SET-A", 3)  # 自社サイトで3個売れて、残り2個になる
+            stores[2].sell("GF-SET-A", 3)  # Shopifyの2号店で3個売れて、残り2個になる
         if number == OVERSELL_ROUND:
             # 残り2個のギフトセットが、2つの店舗でほぼ同時に合計3個売れた(売り越し)
             stores[0].sell("GF-SET-A", 2)

@@ -4,114 +4,141 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EC在庫の同期</title>
-  <meta name="description" content="複数のネットショップの在庫数を自動でそろえ、売り越しや未登録の商品を知らせる画面です。">
+  <meta name="description" content="複数のネットショップの在庫数を自動でそろえ、売り越しや登録もれの商品を知らせる画面です。">
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+1:wght@400;500;700;800&family=M+PLUS+1+Code:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-  <header class="wire-head">
-    <div class="wrap">
+  <header class="top">
+    <div class="wrap top-in">
       <h1>EC在庫の同期</h1>
-      <p class="updated" id="updated">読み込み中…</p>
+      <p class="top-state" id="updated">読み込み中…</p>
     </div>
   </header>
 
-  <main class="wrap">
-    <p class="banner" id="sample-banner" hidden>
-      表示中のデータは<strong>架空のサンプル</strong>です。店舗名・商品名・在庫数は実在のものではありません。
-    </p>
-    <p class="banner banner-warn" id="stopped-banner" hidden></p>
-    <p class="banner banner-warn" id="warning-banner" hidden></p>
-    <p class="banner" id="no-data" hidden>
-      まだ記録がありません。最初の同期が終わると、ここに在庫の状況が表示されます。
-    </p>
-    <p class="banner banner-warn" id="load-error" hidden>
-      データを読み込めませんでした。時間をおいて再読み込みしてください。
-    </p>
+  <p class="notice" id="sample-banner" hidden>
+    <span class="wrap">この画面のデータは<strong>架空のサンプル</strong>です。店舗名・商品名・在庫数は実在のものではなく、店との通信も行っていません。</span>
+  </p>
+
+  <main>
+    <div class="wrap">
+      <p class="alert-line" id="stopped-banner" hidden></p>
+      <p class="alert-line" id="warning-banner" hidden></p>
+      <p class="plain-line" id="no-data" hidden>まだ記録がありません。最初の同期が終わると、ここに在庫の状況が出ます。</p>
+      <p class="alert-line" id="load-error" hidden>データを読み込めませんでした。時間をおいて、もう一度開いてください。</p>
+    </div>
 
     <div id="content" hidden>
-      <section class="diagram" id="diagram" aria-labelledby="diagram-title">
-        <div class="diagram-head">
-          <h2 id="diagram-title">売れたら、ほかの店にも伝わる</h2>
-          <label class="diagram-pick">商品
-            <select id="diagram-sku"></select>
-          </label>
-        </div>
-        <div class="nodes" id="nodes"></div>
-        <div class="bus" id="bus" aria-hidden="true"></div>
-        <div class="hub" id="hub">
-          <span class="hub-label">共有在庫</span>
-          <span class="hub-value" id="hub-value">0</span>
-        </div>
-        <ul class="wire-log" id="wire-log" aria-live="polite"></ul>
-        <p class="diagram-note">店のボタンを押すと、その店で売れたことにします。実際は30分ごとの同期を、ここでは約1秒後に再現します。画面の中だけのデモで、下の表や実際の在庫は変わりません。</p>
-      </section>
+      <section class="floor" aria-labelledby="try-title">
+        <div class="wrap">
+          <div class="floor-head">
+            <div>
+              <h2 id="try-title">売れたら、ほかの店の数も減る</h2>
+              <p class="floor-lead">店で売れたことにして、同期を進めてみてください。下の表と履歴も一緒に変わります。画面の中だけの動きで、どこの在庫も書きかえません。</p>
+            </div>
+            <div class="mode" role="group" aria-label="同期のしかた">
+              <button type="button" data-mode="apply" aria-pressed="true">書きこむ</button>
+              <button type="button" data-mode="check" aria-pressed="false">確認だけ</button>
+            </div>
+          </div>
 
-      <section class="tiles" aria-label="現在のまとめ">
-        <div class="tile"><span class="tile-label">同期している商品</span><span class="tile-value" id="tile-skus">–</span></div>
-        <div class="tile"><span class="tile-label">店舗</span><span class="tile-value" id="tile-stores">–</span></div>
-        <div class="tile"><span class="tile-label">そろっていない在庫</span><span class="tile-value" id="tile-pending">–</span></div>
-        <div class="tile"><span class="tile-label">未登録の商品</span><span class="tile-value" id="tile-unregistered">–</span></div>
-      </section>
+          <div class="pick">
+            <label for="try-sku">商品</label>
+            <select id="try-sku"></select>
+            <button type="button" class="ghost" id="try-low">残りの少ない商品にする</button>
+          </div>
 
-      <section class="section stack" aria-labelledby="stock-title">
-        <div class="section-head">
-          <h2 id="stock-title">店舗ごとの在庫</h2>
-          <div class="chips" role="group" aria-label="商品のしぼり込み">
-            <button type="button" class="chip" data-filter="all" aria-pressed="true">すべて</button>
-            <button type="button" class="chip" data-filter="attention" aria-pressed="false">要確認</button>
-            <button type="button" class="chip" data-filter="out" aria-pressed="false">在庫切れ</button>
+          <div class="stage">
+            <ol class="counters" id="counters" aria-label="店ごとの在庫"></ol>
+            <div class="shelf" id="shelf">
+              <p class="shelf-label">共有在庫<small>前回そろえた数</small></p>
+              <p class="shelf-num" id="shelf-num">0</p>
+              <div class="crates" id="crates" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <div class="run">
+            <button type="button" class="go" id="try-sync">同期する</button>
+            <p class="clock" id="try-clock"></p>
+            <button type="button" class="ghost" id="try-restock">10個入荷した</button>
+            <button type="button" class="ghost" id="try-reset">はじめに戻す</button>
+          </div>
+
+          <div class="result" id="try-result" aria-live="polite">
+            <p class="result-idle" id="try-idle">どれかの店の「1個売れた」を押してから、「同期する」を押します。実際は30分ごとに自動で同期します。</p>
           </div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr id="stock-head"></tr></thead>
-            <tbody id="stock-body"></tbody>
-          </table>
-        </div>
-        <p class="empty" id="stock-empty" hidden>当てはまる商品はありません。</p>
       </section>
 
-      <section class="section" aria-labelledby="alerts-title">
-        <div class="section-head"><h2 id="alerts-title">人の確認が必要な出来事</h2></div>
-        <p class="hint">在庫より多く売れてしまった場合(売り越し)や、同期に失敗した場合に記録されます。</p>
-        <div class="table-wrap" id="alerts-wrap">
-          <table>
-            <thead><tr><th scope="col">日時</th><th scope="col">種類</th><th scope="col">商品</th><th scope="col">内容</th></tr></thead>
-            <tbody id="alerts-body"></tbody>
-          </table>
-        </div>
-        <p class="empty" id="alerts-empty" hidden>記録はありません。</p>
-      </section>
+      <div class="wrap body">
+        <p class="headline" id="headline"></p>
 
-      <section class="section" aria-labelledby="changes-title">
-        <div class="section-head">
-          <h2 id="changes-title">最近の在庫の変更</h2>
-          <a class="button" href="data/changes.csv" download="stock-changes.csv">変更の履歴をCSVで保存</a>
+        <div class="cols">
+          <section class="stock" aria-labelledby="stock-title">
+            <div class="sec-head">
+              <h2 id="stock-title">店舗ごとの在庫</h2>
+              <div class="tabs" id="stock-tabs" role="group" aria-label="商品のしぼり込み"></div>
+            </div>
+            <div class="stock-table" id="stock-table" role="table" aria-label="店舗ごとの在庫"></div>
+            <p class="empty" id="stock-empty" hidden>当てはまる商品はありません。しぼり込みを「すべて」に戻すと、全部の商品が出ます。</p>
+          </section>
+
+          <aside class="side">
+            <section aria-labelledby="stores-title">
+              <h2 id="stores-title">つないでいる店</h2>
+              <ul class="stores" id="stores"></ul>
+              <p class="fine" id="stores-note"></p>
+            </section>
+            <section aria-labelledby="rules-title">
+              <h2 id="rules-title">同期の決まり</h2>
+              <dl class="rules" id="rules"></dl>
+            </section>
+          </aside>
         </div>
-        <p class="hint">ある店舗で売れた分を、ほかの店舗に反映した記録です。新しい順に20件を表示しています。</p>
-        <div class="table-wrap" id="changes-wrap">
-          <table>
-            <thead><tr><th scope="col">日時</th><th scope="col">商品</th><th scope="col">店舗</th><th scope="col" class="num">在庫数</th><th scope="col">理由</th></tr></thead>
-            <tbody id="changes-body"></tbody>
-          </table>
-        </div>
-        <p class="empty" id="changes-empty" hidden>変更の記録はまだありません。</p>
-      </section>
+
+        <section class="events" aria-labelledby="alerts-title">
+          <div class="sec-head">
+            <h2 id="alerts-title">人の確認が必要な出来事</h2>
+          </div>
+          <p class="hint">在庫より多く売れた(売り越し)ときと、店への書きこみに失敗したときに記録し、SlackやDiscordにも知らせます。</p>
+          <ul class="alerts" id="alerts"></ul>
+          <p class="empty" id="alerts-empty" hidden>記録はありません。</p>
+        </section>
+
+        <section class="history" aria-labelledby="changes-title">
+          <div class="sec-head">
+            <h2 id="changes-title">在庫を書きかえた履歴</h2>
+            <a class="save" href="data/changes.csv" download="stock-changes.csv">履歴をCSVで保存</a>
+          </div>
+          <p class="hint">同期のときに、どの店の数をいくつからいくつに直したかの記録です。売れた店そのものは、すでに数が減っているので行には出ません。</p>
+          <div class="filters">
+            <div class="tabs" id="kind-tabs" role="group" aria-label="理由でしぼる"></div>
+            <label class="field">店
+              <select id="store-filter"></select>
+            </label>
+            <label class="field grow">商品名・商品コード
+              <input type="search" id="text-filter" placeholder="例: マグカップ" autocomplete="off">
+            </label>
+          </div>
+          <p class="count" id="changes-count" aria-live="polite"></p>
+          <ol class="log" id="changes"></ol>
+          <p class="empty" id="changes-empty" hidden>当てはまる記録はありません。しぼり込みをゆるめてください。</p>
+          <button type="button" class="more" id="changes-more" hidden>さらに20件を表示</button>
+        </section>
+      </div>
     </div>
   </main>
 
-  <footer class="site-footer">
+  <footer class="foot">
     <div class="wrap">
-      <p>在庫は決まった間隔でそろえています。同期の合間に複数の店舗で同時に売れた場合は、売り越しとして記録されます。</p>
+      <p>在庫は30分ごとにそろえます。同期の合間に、複数の店で同時に最後の在庫が売れた場合は、売り越しとして記録します。</p>
     </div>
   </footer>
 
+  <script src="logic.js"></script>
   <script src="app.js"></script>
-  <script src="demo.js"></script>
 </body>
 </html>

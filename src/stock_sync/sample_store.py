@@ -15,7 +15,7 @@ from .models import StaleError, StockItem
 STORES = [
     ("shop-a", "【サンプル】Shopifyの店"),
     ("shop-b", "【サンプル】BASEの店"),
-    ("shop-c", "【サンプル】自社サイト"),
+    ("shop-c", "【サンプル】Shopifyの2号店"),
 ]
 PRIMARY = "shop-a"
 
