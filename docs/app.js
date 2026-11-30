@@ -15,6 +15,7 @@
     base: [],          // 最後に書きこんだ同期のあとの、商品ごとの状態
     demoChanges: [],   // ためした同期で書きかえた行
     planned: [],       // 「確認だけ」で出た、書きかえる予定の行
+    realPlanned: [],   // 実際の同期が「確認のみ」のときの、書きかえる予定(status.json の pending)
     demoAlerts: [],
     clock: "",
     mode: "apply",
@@ -249,7 +250,9 @@
       var over = el("div", "result-over");
       over.appendChild(el("p", "result-over-title", "売り越しの可能性があります"));
       result.plan.oversold.forEach(function (item) {
-        over.appendChild(el("p", "", L.stripSample(item.name) + "が、在庫より " + item.short + "個多く売れました。数は0にそろえ、下の「人の確認が必要な出来事」に記録します。"));
+        over.appendChild(el("p", "", L.stripSample(item.name) + "が、在庫より " + item.short + "個多く売れました。" + (result.applied
+          ? "数は0にそろえ、下の「人の確認が必要な出来事」に記録しました。"
+          : "「書きこむ」で同期すると、数を0にそろえ、下の「人の確認が必要な出来事」に記録します。")));
       });
       over.appendChild(el("p", "result-over-sub", "このとき送る通知(見本。この画面からは送りません)"));
       over.appendChild(el("pre", "notify", L.notifyText(result, result.stamp)));
@@ -452,7 +455,7 @@
       ["商品の見分け方", "同じ商品コード(SKU)が付いた商品を、同じ商品として扱います。"],
       ["最初の1回", (primary ? L.stripSample(primary.name) : "基準の店") + "の数に、ほかの店を合わせます。2回目からは、売れた分・足した分だけを反映します。"],
       ["ない店がある商品", "その店には触らず、ある店どうしでそろえます。登録もれとして1度だけ知らせます。"],
-      ["書きかえを止めるとき", "1店でも在庫を読めなかった回と、一度に半分を超える商品(少なくとも10商品)が変わろうとした回は、何も書きかえません。"],
+      ["書きかえを止めるとき", "1店でも在庫を読めなかった回と、一度に半分を超える商品(かつ10商品を超える数)が変わろうとした回は、何も書きかえません。"],
       ["いまの動かし方", status.applied ? "自動で書きかえています。" : "確認だけです。店の数は書きかえていません。"]
     ];
     var dl = $("rules");
@@ -495,7 +498,7 @@
   // ---------- 履歴 ----------
 
   function allChanges() {
-    return state.planned.concat(state.demoChanges, state.csvChanges.slice().reverse());
+    return state.planned.concat(state.realPlanned, state.demoChanges, state.csvChanges.slice().reverse());
   }
 
   function renderHistory() {
@@ -621,6 +624,7 @@
     state.status = status;
     state.csvChanges = toObjects(changesText);
     state.csvAlerts = toObjects(alertsText);
+    state.realPlanned = status.applied ? [] : L.pendingRows(status);
     $("sample-banner").hidden = status.mode !== "sample";
     if (status.stopped) {
       $("stopped-banner").textContent = "同期を止めています: " + status.stopped;

@@ -298,6 +298,16 @@
     });
   }
 
+  // 実際の同期が「確認のみ」だったときの、書きかえる予定(status.json の pending)を履歴の行にする
+  function pendingRows(status) {
+    return (status.pending || []).map(function (item) {
+      return {
+        "日時": status.updated_at, "SKU": item.sku, "商品名": item.name, "店舗": item.store,
+        "変更前": String(item.before), "変更後": String(item.after), "理由": item.reason, planned: true
+      };
+    });
+  }
+
   function alertRows(result, stamp) {
     return result.plan.oversold.map(function (item) {
       return {
@@ -332,6 +342,6 @@
     filterSkus: filterSkus, skuCounts: skuCounts, isAttention: isAttention,
     storeSummaries: storeSummaries, headline: headline,
     addMinutes: addMinutes, shortStamp: shortStamp,
-    changeRows: changeRows, alertRows: alertRows, notifyText: notifyText, stripSample: stripSample
+    changeRows: changeRows, pendingRows: pendingRows, alertRows: alertRows, notifyText: notifyText, stripSample: stripSample
   };
 });

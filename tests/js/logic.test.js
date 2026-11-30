@@ -139,3 +139,9 @@ test("公開しているサンプルデータで、表・店のまとめ・冒�
   // サンプルの今の状態は、そろっているはず(同期しても何も変わらない)
   assert.deepEqual(L.sync(L.fromStatus(status), true).plan.changes, []);
 });
+
+test("実際の同期が確認のみのときの予定を、履歴の行にする", () => {
+  const rows = L.pendingRows({ updated_at: "2026-11-28 08:30", pending: [{ sku: "X", name: "商品X", store: "B店", before: 5, after: 4, reason: L.REASON_SOLD }] });
+  assert.deepEqual(rows, [{ "日時": "2026-11-28 08:30", SKU: "X", "商品名": "商品X", "店舗": "B店", "変更前": "5", "変更後": "4", "理由": L.REASON_SOLD, planned: true }]);
+  assert.deepEqual(L.pendingRows({}), []);
+});

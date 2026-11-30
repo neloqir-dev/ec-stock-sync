@@ -1,7 +1,7 @@
 [project]
 name = "ec-stock-sync"
 version = "1.0.0"
-description = "複数のネットショップの在庫数を自動でそろえ、売り越しを防ぐ"
+description = "複数のネットショップの在庫数を自動でそろえ、売り越しを知らせる"
 requires-python = ">=3.12"
 dependencies = []
 

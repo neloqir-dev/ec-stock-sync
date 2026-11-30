@@ -33,7 +33,7 @@ REQUEST_INTERVAL_SECONDS = 0.6  # 書き込みのたびに空ける間隔
 CHANGE_FIELDS = ["日時", "SKU", "商品名", "店舗", "変更前", "変更後", "理由"]
 ALERT_FIELDS = ["日時", "種類", "SKU", "商品名", "内容"]
 RUN_LOG_FIELDS = ["実行日時", "取得元", "書き込み", "商品数", "変更", "持ち越し", "失敗", "メモ"]
-NOTE_PENDING = "ずれあり(未反映)"
+NOTE_PENDING = "そろっていません"  # 画面(docs/logic.js)と同じ言葉にする
 
 
 def load_dotenv(path: Path) -> None:
