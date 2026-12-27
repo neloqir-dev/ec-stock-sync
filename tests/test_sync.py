@@ -165,3 +165,36 @@ def test_normal_amount_of_changes_passes_the_safety_check():
         current["a"][f"S{n}"] = StockItem(f"S{n}", "x", 4)
     check_safety(make_plan(current, previous, "a"), previous)  # 20商品のうち8商品の変更は通る
     check_safety(make_plan(many(8, 5, 9), {}, "a"), {})  # 商品が少ない店では、初回でも止めない
+
+
+def interrupted(before, after, shared):
+    """B店への書き込み(before → after)の結果が分からないまま終わった記録。"""
+    return {"skus": {"X": {"shared": shared, "stores": {"a": shared, "b": before}, "writing": {"b": after}}}}
+
+
+@pytest.mark.parametrize(
+    "before, after, now, expected",
+    [
+        (10, 8, 8, 8),  # 書けていた
+        (10, 8, 10, 8),  # 書けていなかった
+        (10, 8, 7, 7),  # 書けたあと、1個売れた
+        (10, 8, 9, 7),  # 書けないまま、1個売れた
+        (5, 25, 25, 25),  # 入荷の反映が書けていた
+        (5, 25, 24, 24),  # 入荷の反映が書けたあと、1個売れた
+        (5, 25, 4, 24),  # 入荷の反映が書けないまま、1個売れた
+    ],
+)
+def test_unknown_write_is_judged_from_the_stock_read_next_time(before, after, now, expected):
+    plan = make_plan(stocks(a={"X": after}, b={"X": now}), interrupted(before, after, after), "a")
+    assert plan.statuses[0].shared == expected
+
+
+def test_known_limit_unwritten_change_followed_by_the_same_number_of_sales():
+    # 10 → 8 が書けていないまま、B店で2個売れた。書けていた場合と同じ数なので、見分けられない(READMEの「限界」)
+    plan = make_plan(stocks(a={"X": 8}, b={"X": 8}), interrupted(10, 8, 8), "a")
+    assert plan.statuses[0].shared == 8  # 正しくは6個
+
+
+def test_settle_keeps_both_numbers_for_unknown_writes():
+    plan = make_plan(stocks(a={"X": 8}, b={"X": 10}), state(X=(10, {"a": 10, "b": 10})), "a")
+    assert settle(plan, [], plan.changes) == {"skus": {"X": {"shared": 8, "stores": {"a": 8, "b": 10}, "writing": {"b": 8}}}}

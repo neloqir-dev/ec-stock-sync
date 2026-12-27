@@ -14,6 +14,7 @@ import dataclasses
 import json
 import logging
 import os
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -22,9 +23,9 @@ from zoneinfo import ZoneInfo
 
 from . import notify, sample_store
 from .config import build_stores, load_settings
-from .models import StaleError
+from .models import StaleError, StoreError
 from .retry import describe_error
-from .sync import NOTE_OK, Change, Plan, SafetyStop, check_safety, make_plan, settle
+from .sync import NOTE_OK, Change, Plan, SafetyStop, check_safety, make_plan, settle, was_written
 
 log = logging.getLogger("stock_sync")
 
@@ -52,6 +53,14 @@ def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+def write_json(path: Path, data: dict) -> None:
+    """途中で止まっても壊れたファイルが残らないよう、別の名前で書いてから置きかえる。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def append_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
     is_new = not path.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,24 +71,61 @@ def append_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
         writer.writerows(rows)
 
 
-def apply_changes(plan: Plan, stores: dict, sleep=time.sleep) -> tuple[list[Change], list[Change], list[tuple[Change, str]]]:
-    """計画どおりに在庫を書きかえる。戻り値は (成功, 持ち越し, 失敗と理由)。"""
+def apply_changes(
+    plan: Plan, stores: dict, sleep=time.sleep, record=lambda change, written: None
+) -> tuple[list[Change], list[Change], list[tuple[Change, str]]]:
+    """計画どおりに在庫を書きかえる。戻り値は (成功, 持ち越し, 失敗と理由)。
+
+    1件ごとに record(change, written) を呼ぶ。written は True(書けた)・False(書いていない)・
+    None(返事が届かず、書けたかどうか分からない)。
+    """
     done: list[Change] = []
     carried: list[Change] = []
     failed: list[tuple[Change, str]] = []
     for index, change in enumerate(plan.changes):
         if index > 0:
             sleep(REQUEST_INTERVAL_SECONDS)
+        written: bool | None
         try:
             stores[change.store_id].set_stock(change.item, change.after)
             done.append(change)
+            written = True
         except StaleError:
             # 読んだあとに売れた、など。無理に上書きせず、次の回でそろえ直す
             carried.append(change)
+            written = False
         except Exception as error:  # noqa: BLE001 - 1件の失敗で残りを止めない
             log.error("更新失敗: %s %s(%s)", change.store_id, change.sku, error)
             failed.append((change, str(error) if isinstance(error, RuntimeError) else describe_error(error)))
+            written = False if isinstance(error, StoreError) else None
+        record(change, written)
     return done, carried, failed
+
+
+def recheck_failed(
+    done: list[Change], failed: list[tuple[Change, str]], stores: dict, record
+) -> tuple[list[Change], list[tuple[Change, str]]]:
+    """失敗した分は、店の在庫をすぐに読み直して、本当は書けていなかったかを確かめる。"""
+    done, still_failed = list(done), []
+    latest: dict[str, dict] = {}
+    for change, reason in failed:
+        if change.store_id not in latest:
+            try:
+                latest[change.store_id] = stores[change.store_id].list_stock()
+            except Exception as error:  # noqa: BLE001 - 読めなければ、次の回で見分ける
+                log.warning("%s を読み直せませんでした(%s)", change.store_id, describe_error(error))
+                latest[change.store_id] = {}
+        item = latest[change.store_id].get(change.sku)
+        if item is None:
+            still_failed.append((change, reason))
+            continue
+        written = was_written(change.before, change.after, item.quantity)
+        record(change, written)
+        if written:
+            done.append(change)
+        else:
+            still_failed.append((change, reason))
+    return done, still_failed
 
 
 def run(args: argparse.Namespace) -> int:
@@ -134,6 +180,8 @@ def run(args: argparse.Namespace) -> int:
             return finish(f"{store.name} の在庫を読めなかったため、同期を見送りました({reason})")
 
     plan = make_plan(stocks, state, primary)
+    # 前の回が途中で止まり、まだ知らせていない売り越しがあれば、この回で知らせる
+    plan.oversold.extend((sku, name, short) for sku, name, short in state.get("unreported_oversold", []))
     safety_message = ""
     if not args.allow_large:
         try:
@@ -147,10 +195,45 @@ def run(args: argparse.Namespace) -> int:
     if args.apply:
         # サンプルの店舗は通信しないので、間隔を空けない
         wait = (lambda seconds: None) if args.source == "sample" else time.sleep
-        done, carried, failed = apply_changes(plan, stores, sleep=wait)
+        # 書きこむ前に「これから書く」と記録し、1件ごとに結果で直す。途中で止まっても、
+        # 次の回が、書けた分を「また売れた」と数えないようにするため
+        results: dict[Change, bool | None] = {change: None for change in plan.changes}
+
+        def progress() -> dict:
+            return settle(
+                plan,
+                [change for change, written in results.items() if written is False],
+                [change for change, written in results.items() if written is None],
+            ) | {"mode": args.source}
+
+        def save_progress() -> None:
+            write_json(state_path, progress() | {
+                "notified_unregistered": state.get("notified_unregistered", []),
+                "unreported_oversold": [list(entry) for entry in plan.oversold],
+            })
+
+        def record(change: Change, written: bool | None) -> None:
+            results[change] = written
+            save_progress()
+
+        if plan.changes:
+            previous_text = state_path.read_text(encoding="utf-8") if state_path.exists() else None
+            save_progress()
+            if args.before_write:
+                try:
+                    subprocess.run(["bash", args.before_write], check=True, timeout=120)
+                except (OSError, subprocess.SubprocessError) as error:
+                    log.error("記録を保存できませんでした(%s)", type(error).__name__)
+                    if previous_text is None:
+                        state_path.unlink()
+                    else:
+                        state_path.write_text(previous_text, encoding="utf-8")
+                    return finish("書きかえる前の記録を保存できなかったため、同期を見送りました")
+        done, carried, failed = apply_changes(plan, stores, sleep=wait, record=record)
+        if failed:
+            done, failed = recheck_failed(done, failed, stores, record)
         not_applied = carried + [change for change, _ in failed]
-        new_state = settle(plan, not_applied)
-        new_state["mode"] = args.source
+        new_state = progress()
     else:
         done, carried, failed = [], [], []
         not_applied = list(plan.changes)
@@ -170,8 +253,7 @@ def run(args: argparse.Namespace) -> int:
     fresh = [f"{name}({sku})→ {names[store_id]}" for sku, name, store_id in plan.unregistered if (sku, store_id) not in known]
     if args.apply:
         new_state["notified_unregistered"] = sorted(map(list, current))
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        state_path.write_text(json.dumps(new_state, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        write_json(state_path, new_state)
 
     def describe(change: Change) -> dict:
         return {
@@ -255,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state", default="data/state.json", help="前回そろえたときの在庫数の記録")
     parser.add_argument("--apply", action="store_true", help="実際に在庫を書きかえる(付けなければ確認のみ)")
     parser.add_argument("--allow-large", action="store_true", help="一度に多くの商品が変わる場合も、止めずに実行する")
+    parser.add_argument("--before-write", help="在庫を書きかえる直前に動かすスクリプト(記録の保存用)。失敗したら書きかえない")
     parser.add_argument("--now", help="記録する日時(YYYY-MM-DD HH:MM)。省略時は現在(日本時間)")
     parser.add_argument("--quiet", action="store_true", help="通知を送らず内容だけ表示する")
     parser.add_argument("--no-orders", action="store_true", help="サンプルで、注文の再現をしない")

@@ -238,3 +238,109 @@ def test_repository_config_is_valid_and_secrets_come_from_the_environment(monkey
 def test_invalid_settings_are_rejected(data, expected):
     with pytest.raises(ConfigError, match=expected):
         parse_settings(data)
+
+
+SKU = "CF-BLEND-1KG"
+
+
+@pytest.mark.parametrize("writes_before_stop", [0, 1, 2])
+def test_stopping_midway_does_not_count_the_sale_twice(tmp_path, monkeypatch, writes_before_stop):
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    stores[0].sell(SKU, 2)
+    original = sample_store.SampleStore.set_stock
+    count = []
+
+    def killed(self, item, quantity):
+        if len(count) == writes_before_stop:
+            raise KeyboardInterrupt  # 時間切れなどで、処理ごと止められた
+        original(self, item, quantity)
+        count.append(self.id)
+        if len(count) == 2:
+            raise KeyboardInterrupt  # 書けた直後、結果を記録する前に止められた
+
+    monkeypatch.setattr(sample_store.SampleStore, "set_stock", killed)
+    with pytest.raises(KeyboardInterrupt):
+        run(tmp_path, "--apply", now="2026-11-27 09:30")
+    monkeypatch.setattr(sample_store.SampleStore, "set_stock", original)
+
+    assert run(tmp_path, "--apply", now="2026-11-27 10:00") == 0
+    assert quantities(tmp_path, SKU) == [22, 22, 22]
+
+
+def test_only_the_record_from_before_the_writes_survives(tmp_path):
+    # GitHubで、書きかえのあとの保存(push)に失敗した場合。書く前に保存した記録から次の回が始まる
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    stores[0].sell(SKU, 2)
+    state = tmp_path / "state" / "state.json"
+    script = tmp_path / "save.sh"
+    script.write_text(f"cp '{state}' '{tmp_path}/pushed.json'\n")
+    assert run(tmp_path, "--apply", "--before-write", str(script), now="2026-11-27 09:30") == 0
+    state.write_text((tmp_path / "pushed.json").read_text(encoding="utf-8"), encoding="utf-8")
+    stores[1].sell(SKU, 1)
+
+    assert run(tmp_path, "--apply", now="2026-11-27 10:00") == 0
+    assert quantities(tmp_path, SKU) == [21, 21, 21]
+
+
+def test_nothing_is_written_when_the_record_cannot_be_saved_first(tmp_path):
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    stores[0].sell(SKU, 2)
+    before = (tmp_path / "state" / "state.json").read_text(encoding="utf-8")
+    script = tmp_path / "save.sh"
+    script.write_text("exit 1\n")
+    assert run(tmp_path, "--apply", "--before-write", str(script), now="2026-11-27 09:30") == 1
+    assert quantities(tmp_path, SKU) == [22, 24, 24]
+    assert (tmp_path / "state" / "state.json").read_text(encoding="utf-8") == before
+    assert "記録を保存できなかった" in status_of(tmp_path)["stopped"]
+
+
+@pytest.mark.parametrize("can_reread", [True, False])
+def test_lost_reply_does_not_count_the_sale_twice(tmp_path, monkeypatch, can_reread):
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    stores[0].sell(SKU, 2)
+    write, read = sample_store.SampleStore.set_stock, sample_store.SampleStore.list_stock
+    lost = []
+
+    def no_reply(self, item, quantity):
+        write(self, item, quantity)
+        if self.id == "shop-b":
+            lost.append(quantity)
+            raise TimeoutError  # 店は書きかえたのに、返事が届かない
+
+    def reread(self):
+        if lost and not can_reread:
+            raise TimeoutError
+        return read(self)
+
+    monkeypatch.setattr(sample_store.SampleStore, "set_stock", no_reply)
+    monkeypatch.setattr(sample_store.SampleStore, "list_stock", reread)
+    assert run(tmp_path, "--apply", now="2026-11-27 09:30") == (0 if can_reread else 1)
+    monkeypatch.undo()
+
+    assert run(tmp_path, "--apply", now="2026-11-27 10:00") == 0
+    assert quantities(tmp_path, SKU) == [22, 22, 22]
+
+
+def test_overselling_is_still_reported_after_stopping_midway(tmp_path, monkeypatch):
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    stores[0].sell("GF-SET-B", 2)
+    stores[1].sell("GF-SET-B", 2)  # 残り3個を、合計4個売った
+
+    def killed(self, item, quantity):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sample_store.SampleStore, "set_stock", killed)
+    with pytest.raises(KeyboardInterrupt):
+        run(tmp_path, "--apply", now="2026-11-27 09:30")
+    monkeypatch.undo()
+
+    run(tmp_path, "--apply", now="2026-11-27 10:00")
+    run(tmp_path, "--apply", now="2026-11-27 10:30")
+    alerts = rows(tmp_path / "data" / "alerts.csv")
+    assert [(a["日時"], a["SKU"]) for a in alerts] == [("2026-11-27 10:00", "GF-SET-B")]  # 1回だけ知らせる
+    assert quantities(tmp_path, "GF-SET-B")[:2] == [0, 0]
