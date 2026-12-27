@@ -39,3 +39,12 @@ redirect_uri = "https://example.com/callback"
 # shop = "example-second.myshopify.com"
 # client_id_env = "SHOPIFY2_CLIENT_ID"
 # client_secret_env = "SHOPIFY2_CLIENT_SECRET"
+#
+# [[stores]]
+# id = "base-second"
+# name = "BASEの2号店"
+# type = "base"
+# redirect_uri = "https://example.com/callback"
+# client_id_env = "BASE2_CLIENT_ID"
+# client_secret_env = "BASE2_CLIENT_SECRET"
+# refresh_token_env = "BASE2_REFRESH_TOKEN"

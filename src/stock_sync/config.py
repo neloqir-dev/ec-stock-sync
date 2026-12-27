@@ -66,10 +66,19 @@ def parse_settings(data: dict) -> Settings:
         seen.add(store_id)
         specs.append(StoreSpec(store_id, name, store_type, options))
 
+    token_names = [refresh_token_env(spec) for spec in specs if spec.type == "base"]
+    if len(set(token_names)) < len(token_names):
+        raise ConfigError("BASEの店舗が複数あるときは、店舗ごとに別の refresh_token_env を書いてください")
+
     primary = str(data.get("primary", "")).strip()
     if primary not in seen:
         raise ConfigError("primary(基準にする店舗の id)を、店舗の一覧にあるものから選んでください")
     return Settings(primary, tuple(specs))
+
+
+def refresh_token_env(spec: StoreSpec) -> str:
+    """BASEのリフレッシュトークンを入れる環境変数(GitHub Secrets)の名前。"""
+    return str(spec.options.get("refresh_token_env") or "BASE_REFRESH_TOKEN")
 
 
 def _secret(spec: StoreSpec, key: str, default_name: str) -> str:
@@ -97,7 +106,7 @@ def build_stores(settings: Settings, token_path: str | Path = ".base_token.json"
             )
         else:
             token_store = TokenStore(token_path)
-            env_name = str(spec.options.get("refresh_token_env") or "BASE_REFRESH_TOKEN")
+            env_name = refresh_token_env(spec)
             refresh_token = os.environ.get(env_name, "")
             if not refresh_token and not token_store.load(spec.id):
                 raise ConfigError(f"{spec.name}: 環境変数 {env_name} が設定されていません(.env または GitHub Secrets)")

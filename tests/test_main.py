@@ -1,5 +1,9 @@
 import csv
 import json
+import os
+import re
+import subprocess
+import textwrap
 import urllib.error
 
 import pytest
@@ -344,3 +348,140 @@ def test_overselling_is_still_reported_after_stopping_midway(tmp_path, monkeypat
     alerts = rows(tmp_path / "data" / "alerts.csv")
     assert [(a["日時"], a["SKU"]) for a in alerts] == [("2026-11-27 10:00", "GF-SET-B")]  # 1回だけ知らせる
     assert quantities(tmp_path, "GF-SET-B")[:2] == [0, 0]
+
+
+def test_store_that_suddenly_has_no_products_stops_the_sync(tmp_path, monkeypatch):
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    read = sample_store.SampleStore.list_stock
+    monkeypatch.setattr(sample_store.SampleStore, "list_stock", lambda self: {} if self.id == "shop-b" else read(self))
+    assert run(tmp_path, "--apply", now="2026-11-27 09:30") == 1
+    assert "1件も読めなかった" in status_of(tmp_path)["stopped"]
+    monkeypatch.undo()
+
+    stores[1].sell(SKU, 3)  # 読めなかった間に売れた分も、次の回で数える
+    assert run(tmp_path, "--apply", now="2026-11-27 10:00") == 0
+    assert quantities(tmp_path, SKU) == [21, 21, 21]
+
+
+class MemoryStore:
+    def __init__(self, store_id, quantity, name="本物の商品", broken=False):
+        self.id, self.name, self.quantity, self.product, self.broken = store_id, store_id, quantity, name, broken
+
+    def list_stock(self):
+        if self.broken:
+            raise StoreError("HTTP 401")
+        return {"R-1": StockItem("R-1", self.product, self.quantity)}
+
+    def set_stock(self, item, quantity):
+        self.quantity = quantity
+
+
+def run_real(tmp_path, monkeypatch, *stores, now="2026-11-28 09:00"):
+    monkeypatch.setattr(app, "build_stores", lambda settings: list(stores))
+    monkeypatch.setattr(app.time, "sleep", lambda seconds: None)
+    return app.main([
+        "--data-dir", str(tmp_path / "data"), "--state", str(tmp_path / "state" / "state.json"),
+        "--now", now, "--quiet", "--apply",
+    ])
+
+
+def test_sample_records_are_not_mixed_into_real_ones(tmp_path, monkeypatch):
+    stores_of(tmp_path)[1].sell(SKU, 1)
+    run(tmp_path, "--apply")
+    assert len(rows(tmp_path / "data" / "changes.csv")) == 1
+
+    # 最初の回で店を読めなくても、見本の商品を本物のように出さない
+    first, second = MemoryStore("shopify-main", 5), MemoryStore("base-main", 3, broken=True)
+    assert run_real(tmp_path, monkeypatch, first, second) == 1
+    assert "skus" not in status_of(tmp_path)
+    second.broken = False
+    assert run_real(tmp_path, monkeypatch, first, second, now="2026-11-28 09:30") == 0
+    assert [r["商品名"] for r in rows(tmp_path / "data" / "changes.csv")] == ["本物の商品"]
+
+    # 反対に、本物の記録がある場所へ見本を書こうとしたら、何もせずに止める
+    before = (tmp_path / "data" / "changes.csv").read_bytes()
+    assert run(tmp_path, "--apply") == 1
+    assert (tmp_path / "data" / "changes.csv").read_bytes() == before
+    assert status_of(tmp_path)["mode"] == "real"
+
+
+def test_text_that_looks_like_a_formula_is_not_executable_in_csv(tmp_path, monkeypatch):
+    run_real(tmp_path, monkeypatch, MemoryStore("shopify-main", 5, "=1+1"), MemoryStore("base-main", 3, "=1+1"))
+    assert rows(tmp_path / "data" / "changes.csv")[0]["商品名"] == "'=1+1"
+    assert [app.csv_safe(v) for v in ("-200", "+3", "-", "@a", "\tx", "普通", "")] == ["-200", "+3", "'-", "'@a", "'\tx", "普通", ""]
+
+
+def test_same_oversell_is_notified_once_while_checking_only(tmp_path, monkeypatch):
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    stores[0].sell("GF-SET-B", 3)
+    stores[1].sell("GF-SET-B", 1)
+    sent = []
+    monkeypatch.setattr(app.notify, "send", lambda text, **options: sent.append(text) or [])
+
+    def check(now):
+        return app.main(["--source", "sample", "--data-dir", str(tmp_path / "data"),
+                         "--state", str(tmp_path / "state" / "state.json"), "--now", now, "--no-orders"])
+
+    for minute in ("30", "40", "50"):
+        check(f"2026-11-27 09:{minute}")
+    assert len(sent) == 1
+    stores[1].sell("GF-SET-B", 1)  # 足りない数が増えたら、もう一度知らせる
+    check("2026-11-27 10:00")
+    assert len(sent) == 2 and "2個不足" in sent[1]
+
+
+def test_restock_in_two_stores_is_reported_once(tmp_path):
+    stores = stores_of(tmp_path)
+    run(tmp_path, "--apply")
+    stores[0].add(SKU, 20)
+    stores[1].add(SKU, 20)
+    run(tmp_path, "--apply", now="2026-11-27 09:30")
+    run(tmp_path, "--apply", now="2026-11-27 10:00")
+    alerts = rows(tmp_path / "data" / "alerts.csv")
+    assert [(a["種類"], a["SKU"]) for a in alerts] == [("入荷の二重入力の可能性", SKU)]
+    assert "+20、+20" in alerts[0]["内容"]
+
+
+TWO_BASE = {"primary": "a", "stores": [
+    {"id": "a", "name": "A", "type": "base", "redirect_uri": "https://example.com/"},
+    {"id": "b", "name": "B", "type": "base", "redirect_uri": "https://example.com/", "refresh_token_env": "BASE2_REFRESH_TOKEN"}]}
+
+
+def test_refresh_tokens_of_every_base_store_are_saved(tmp_path):
+    from stock_sync.base import TokenStore
+    from stock_sync.save_tokens import save_tokens
+
+    tokens, saved = TokenStore(tmp_path / "token.json"), {}
+    tokens.save("a", "T1")
+    tokens.save("b", "T2")
+    assert save_tokens(parse_settings(TWO_BASE), tokens, saved.__setitem__) == 2
+    assert saved == {"BASE_REFRESH_TOKEN": "T1", "BASE2_REFRESH_TOKEN": "T2"}
+
+    same = {**TWO_BASE, "stores": [TWO_BASE["stores"][0], {**TWO_BASE["stores"][0], "id": "b"}]}
+    with pytest.raises(ConfigError, match="refresh_token_env"):
+        parse_settings(same)
+
+
+def test_workflow_passes_every_name_used_in_the_config_examples():
+    workflow = open(".github/workflows/sync.yml", encoding="utf-8").read()
+    for name in re.findall(r'_env = "(\w+)"', open("config/stores.toml", encoding="utf-8").read()):
+        assert f"{name}: ${{{{ secrets.{name} }}}}" in workflow, name
+
+
+@pytest.mark.parametrize("apply, large, expected", [
+    ("", "", ""),
+    ("on", "", "--apply --before-write scripts/save_state.sh"),
+    ("on", "true", "--apply --before-write scripts/save_state.sh --allow-large"),
+    ("on", "false", "--apply --before-write scripts/save_state.sh"),
+])
+def test_workflow_can_allow_a_large_change(apply, large, expected):
+    workflow = open(".github/workflows/sync.yml", encoding="utf-8").read()
+    assert "ALLOW_LARGE: ${{ inputs.allow_large }}" in workflow
+    script = workflow.split("- name: 在庫をそろえる")[1].split("run: |\n")[1].split("\n\n")[0]
+    result = subprocess.run(
+        ["bash", "-ec", 'python() { shift 2; echo "$*"; }\n' + textwrap.dedent(script)],
+        env={**os.environ, "SYNC_APPLY": apply, "ALLOW_LARGE": large}, capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.strip() == expected

@@ -24,6 +24,10 @@ class StaleError(StoreError):
     """読み取ってから書き込むまでの間に、在庫が動いていた。次の回に持ち越す。"""
 
 
+class UnknownResultError(RuntimeError):
+    """書き込みの返事に結果が入っておらず、書けたかどうか分からない。読み直して確かめる。"""
+
+
 class Store(Protocol):
     """店舗ごとの違いを吸収する窓口。新しいモールに対応するときは、これと同じ形のものを足す。"""
 

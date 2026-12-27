@@ -32,18 +32,20 @@ def build_message(
     now: str,
     *,
     oversold: list[str] = (),
+    double_added: list[str] = (),
     unregistered: list[str] = (),
     failed: list[str] = (),
     stopped: str = "",
     site_url: str = "",
 ) -> str | None:
     """通知文を作る。知らせることがなければ None(通知しない)。"""
-    if not (oversold or unregistered or failed or stopped):
+    if not (oversold or double_added or unregistered or failed or stopped):
         return None
     lines = [f"【在庫の同期】{now}"]
     if stopped:
         lines.append(f"⛔ 同期を止めました: {stopped}")
     _section(lines, "⚠ 売り越しの可能性", list(oversold))
+    _section(lines, "⚠ 入荷の二重入力の可能性", list(double_added))
     _section(lines, "✕ 同期できなかった在庫", list(failed))
     _section(lines, "□ 登録されていない商品", list(unregistered))
     if site_url:

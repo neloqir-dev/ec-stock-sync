@@ -75,7 +75,7 @@
     var head = rows.shift() || [];
     return rows.map(function (r) {
       var item = {};
-      head.forEach(function (name, i) { item[name] = r[i] || ""; });
+      head.forEach(function (name, i) { item[name] = L.fromCsv(r[i] || ""); });
       return item;
     });
   }
@@ -132,7 +132,7 @@
     var top = $("updated");
     top.textContent = "";
     top.appendChild(el("span", "", "最後の同期 " + L.shortStamp(status.updated_at)));
-    top.appendChild(el("span", "", "30分ごと"));
+    top.appendChild(el("span", "", "30分ごとが目安"));
     top.appendChild(el("span", "top-mode", status.applied ? "自動で書きかえ中" : "確認だけ(書きかえていません)"));
   }
 
@@ -223,7 +223,7 @@
       var soldNow = Object.keys(state.sold).length > 0;
       box.appendChild(el("p", "result-idle", soldNow
         ? "売れた店の数だけが減りました。ほかの店はまだ古い数のままです。「同期する」を押すと、そろえます。"
-        : "どれかの店の「1個売れた」を押してから、「同期する」を押します。実際は30分ごとに自動で同期します。"));
+        : "どれかの店の「1個売れた」を押してから、「同期する」を押します。実際は30分ごとを目安に、自動で同期します。"));
       return;
     }
     var storeNames = names();
@@ -451,7 +451,7 @@
     var status = state.status;
     var primary = status.stores.filter(function (s) { return s.id === status.primary; })[0];
     var rules = [
-      ["間隔", "30分ごとに、自動で同期します。"],
+      ["間隔", "30分ごとを目安に、自動で同期します。混雑で数時間あくこともあります。"],
       ["商品の見分け方", "同じ商品コード(SKU)が付いた商品を、同じ商品として扱います。"],
       ["最初の1回", (primary ? L.stripSample(primary.name) : "基準の店") + "の数に、ほかの店を合わせます。2回目からは、売れた分・足した分だけを反映します。"],
       ["ない店がある商品", "その店には触らず、ある店どうしでそろえます。登録もれとして1度だけ知らせます。"],

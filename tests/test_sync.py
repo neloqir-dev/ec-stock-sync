@@ -198,3 +198,16 @@ def test_known_limit_unwritten_change_followed_by_the_same_number_of_sales():
 def test_settle_keeps_both_numbers_for_unknown_writes():
     plan = make_plan(stocks(a={"X": 8}, b={"X": 10}), state(X=(10, {"a": 10, "b": 10})), "a")
     assert settle(plan, [], plan.changes) == {"skus": {"X": {"shared": 8, "stores": {"a": 8, "b": 10}, "writing": {"b": 8}}}}
+
+
+def test_negative_stock_in_the_primary_store_is_not_spread_on_the_first_run():
+    plan = make_plan(stocks(a={"X": -3}, b={"X": 5}), {}, "a")
+    assert changes(plan) == [("X", "a", -3, 0), ("X", "b", 5, 0)]
+    assert plan.oversold == [("X", "商品X", 3)]
+
+
+def test_restock_in_two_stores_is_flagged():
+    previous = state(X=(24, {"a": 24, "b": 24, "c": 24}))
+    plan = make_plan(stocks(a={"X": 44}, b={"X": 44}, c={"X": 24}), previous, "a")
+    assert plan.double_added == [("X", "商品X", "+20、+20")]
+    assert make_plan(stocks(a={"X": 44}, b={"X": 23}, c={"X": 24}), previous, "a").double_added == []

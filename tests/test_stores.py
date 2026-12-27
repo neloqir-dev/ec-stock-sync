@@ -10,7 +10,7 @@ import pytest
 
 from stock_sync.base import BaseStore, TokenStore
 from stock_sync.http import Response
-from stock_sync.models import StaleError, StockItem, StoreError
+from stock_sync.models import StaleError, StockItem, StoreError, UnknownResultError
 from stock_sync.shopify import API_VERSION, ShopifyStore
 
 LOCATION = "gid://shopify/Location/1"
@@ -255,3 +255,24 @@ def test_base_duplicate_item_code_is_an_error():
     api = FakeApi(BASE_TOKEN, ok({"items": [base_item(1, "SAME", 1), base_item(2, "SAME", 2)]}))
     with pytest.raises(StoreError, match="複数の商品"):
         base(api).list_stock()
+
+
+@pytest.mark.parametrize("empty", [{}, {"data": []}])
+def test_success_without_contents_is_not_read_as_zero_products(empty):
+    with pytest.raises(StoreError, match="商品の一覧"):
+        base(FakeApi(BASE_TOKEN, ok(empty))).list_stock()
+    with pytest.raises(StoreError, match="商品の一覧"):
+        shopify(FakeApi(TOKEN, ok(empty))).list_stock()
+
+
+def test_empty_page_in_the_middle_is_an_error():
+    full_page = [base_item(n, f"SKU-{n}", n) for n in range(100)]
+    with pytest.raises(StoreError, match="商品の一覧"):
+        base(FakeApi(BASE_TOKEN, ok({"items": full_page}), ok({}))).list_stock()
+
+
+def test_write_reply_without_a_result_is_unknown():
+    with pytest.raises(UnknownResultError):
+        base(FakeApi(BASE_TOKEN, ok({}))).set_stock(StockItem("SKU-1", "商品", 5, {"item_id": 1}), 3)
+    with pytest.raises(UnknownResultError):
+        shopify(FakeApi(TOKEN, ok({}))).set_stock(StockItem("A-1", "商品", 5, {"inventory_item_id": "x"}), 3)

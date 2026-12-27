@@ -15,7 +15,7 @@ import uuid
 from typing import Callable
 
 from . import http
-from .models import StaleError, StockItem, StoreError
+from .models import StaleError, StockItem, StoreError, UnknownResultError
 from .retry import call_with_retry
 
 API_VERSION = "2026-10"
@@ -147,7 +147,10 @@ class ShopifyStore:
         while True:
             data = self._graphql(VARIANTS_QUERY, {"first": PAGE_SIZE, "after": cursor, "locationId": location})
             variants = data.get("productVariants") or {}
-            for edge in variants.get("edges") or []:
+            if not isinstance(variants.get("edges"), list) or not isinstance(variants.get("pageInfo"), dict):
+                # 「成功」でも中身がない返事を、「商品が0件」と取りちがえない
+                raise StoreError(f"{self.name}: 返事に商品の一覧が入っていません")
+            for edge in variants["edges"]:
                 node = edge["node"]
                 item = node.get("inventoryItem") or {}
                 level = item.get("inventoryLevel")
@@ -164,7 +167,7 @@ class ShopifyStore:
                 variant = node.get("title") or ""
                 name = title if variant in ("", "Default Title") else f"{title} {variant}".strip()
                 stock[sku] = StockItem(sku, name, int(available), {"inventory_item_id": item["id"]})
-            page = variants.get("pageInfo") or {}
+            page = variants["pageInfo"]
             if not page.get("hasNextPage"):
                 return stock
             cursor = page.get("endCursor")
@@ -189,7 +192,10 @@ class ShopifyStore:
                 "idempotencyKey": str(uuid.uuid4()),
             },
         )
-        errors = (data.get("inventorySetQuantities") or {}).get("userErrors") or []
+        result = data.get("inventorySetQuantities")
+        if not isinstance(result, dict):
+            raise UnknownResultError(f"{self.name}: {item.sku} の書きかえの結果が、返事に入っていません")
+        errors = result.get("userErrors") or []
         if not errors:
             return
         if any(e.get("code") == "CHANGE_FROM_QUANTITY_STALE" for e in errors):

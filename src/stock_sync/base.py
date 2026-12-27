@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import http
-from .models import StockItem, StoreError
+from .models import StockItem, StoreError, UnknownResultError
 from .retry import call_with_retry
 
 API_ROOT = "https://api.thebase.in/1"
@@ -110,7 +110,10 @@ class BaseStore:
         while True:
             items = self._call(
                 "GET", f"/items?limit={PAGE_SIZE}&offset={offset}", headers=self._headers()
-            ).data.get("items") or []
+            ).data.get("items")
+            if not isinstance(items, list):
+                # 「成功」でも中身がない返事を、「商品が0件」と取りちがえない
+                raise StoreError(f"{self.name}: 返事に商品の一覧が入っていません")
             for item in items:
                 for sku, entry in self._entries(item):
                     if sku in stock:
@@ -146,4 +149,6 @@ class BaseStore:
             form["variation_stock"] = str(quantity)
         else:
             form["stock"] = str(quantity)
-        self._call("POST", "/items/edit_stock", headers=self._headers(), form=form)
+        response = self._call("POST", "/items/edit_stock", headers=self._headers(), form=form)
+        if "item" not in response.data:
+            raise UnknownResultError(f"{self.name}: {item.sku} の書きかえの結果が、返事に入っていません")

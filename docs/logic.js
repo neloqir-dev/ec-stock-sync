@@ -114,12 +114,13 @@
           if (has(previous.stores, id)) delta += quantityOf(id) - previous.stores[id];
         });
         shared = previous.shared + delta;
-        if (shared < 0) {
-          plan.oversold.push({ sku: sku, name: name, short: -shared });
-          oversold = true;
-          shared = 0;
-        }
         reason = delta < 0 ? REASON_SOLD : delta > 0 ? REASON_ADDED : REASON_FIX;
+      }
+
+      if (shared < 0) {
+        plan.oversold.push({ sku: sku, name: name, short: -shared });
+        oversold = true;
+        shared = 0;
       }
 
       present.forEach(function (id) {
@@ -327,6 +328,11 @@
     return lines.join("\n");
   }
 
+  // CSVで式として動かないように付けた、先頭の ' を外す(main.py の csv_safe の逆)
+  function fromCsv(value) {
+    return String(value).replace(/^'(?=[=+\-@\t\r\n])/, "");
+  }
+
   function stripSample(name) {
     return String(name).replace(/^【サンプル】/, "");
   }
@@ -342,6 +348,6 @@
     filterSkus: filterSkus, skuCounts: skuCounts, isAttention: isAttention,
     storeSummaries: storeSummaries, headline: headline,
     addMinutes: addMinutes, shortStamp: shortStamp,
-    changeRows: changeRows, pendingRows: pendingRows, alertRows: alertRows, notifyText: notifyText, stripSample: stripSample
+    changeRows: changeRows, pendingRows: pendingRows, alertRows: alertRows, notifyText: notifyText, fromCsv: fromCsv, stripSample: stripSample
   };
 });

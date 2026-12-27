@@ -68,7 +68,7 @@
           </div>
 
           <div class="result" id="try-result" aria-live="polite">
-            <p class="result-idle" id="try-idle">どれかの店の「1個売れた」を押してから、「同期する」を押します。実際は30分ごとに自動で同期します。</p>
+            <p class="result-idle" id="try-idle">どれかの店の「1個売れた」を押してから、「同期する」を押します。実際は30分ごとを目安に、自動で同期します。</p>
           </div>
         </div>
       </section>
@@ -103,7 +103,7 @@
           <div class="sec-head">
             <h2 id="alerts-title">人の確認が必要な出来事</h2>
           </div>
-          <p class="hint">在庫より多く売れた(売り越し)ときと、店への書きこみに失敗したときに記録し、SlackやDiscordにも知らせます。</p>
+          <p class="hint">在庫より多く売れた(売り越し)とき、店への書きこみに失敗したとき、同じ入荷が2つの店に入った疑いがあるときに記録し、SlackやDiscordにも知らせます。</p>
           <ul class="alerts" id="alerts"></ul>
           <p class="empty" id="alerts-empty" hidden>記録はありません。</p>
         </section>
@@ -134,7 +134,8 @@
 
   <footer class="foot">
     <div class="wrap">
-      <p>在庫は30分ごとにそろえます。同期の合間に、複数の店で同時に最後の在庫が売れた場合は、売り越しとして記録します。</p>
+      <p>在庫は30分ごとを目安にそろえます。GitHubの混雑で、数時間あくこともあります。同期の合間に、複数の店で同時に最後の在庫が売れた場合は、売り越しとして記録します。</p>
+      <p>文字のデータ(フォント)をGoogleから読んでいます。そのとき、接続元の情報がGoogleに伝わります。</p>
     </div>
   </footer>
 

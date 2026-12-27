@@ -145,3 +145,15 @@ test("実際の同期が確認のみのときの予定を、履歴の行にす�
   assert.deepEqual(rows, [{ "日時": "2026-11-28 08:30", SKU: "X", "商品名": "商品X", "店舗": "B店", "変更前": "5", "変更後": "4", "理由": L.REASON_SOLD, planned: true }]);
   assert.deepEqual(L.pendingRows({}), []);
 });
+
+test("初回に基準の店がマイナスなら、ほかの店へ広げず0にそろえて知らせる", () => {
+  const plan = L.makePlan(world({ a: { X: -3 }, b: { X: 5 } }));
+  assert.deepEqual(flat(plan), [["X", "a", -3, 0], ["X", "b", 5, 0]]);
+  assert.deepEqual(plan.oversold, [{ sku: "X", name: "商品X", short: 3 }]);
+});
+
+test("CSVで式にならないように付けた ' を、画面では外す", () => {
+  assert.equal(L.fromCsv("'=1+1"), "=1+1");
+  assert.equal(L.fromCsv("'90s"), "'90s");
+  assert.equal(L.fromCsv("-3"), "-3");
+});

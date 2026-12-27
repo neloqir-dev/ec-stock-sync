@@ -14,6 +14,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import time
@@ -61,6 +62,27 @@ def write_json(path: Path, data: dict) -> None:
     os.replace(temporary, path)
 
 
+def csv_safe(value: str) -> str:
+    """表計算ソフトで式として動く文字で始まる値は、先頭に ' を付ける。-200 のような数はそのまま出す。"""
+    if value[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") and value and not re.fullmatch(r"[+-]?\d+(\.\d+)?", value):
+        return "'" + value
+    return value
+
+
+def reset_sample_data(data_dir: Path, source: str) -> None:
+    """見本の記録と本物の記録を、同じ場所で混ぜない。"""
+    mode = read_json(data_dir / "status.json").get("mode")
+    if mode == "sample" and source == "real":
+        log.info("%s にある見本の記録を消して、本物の記録を始めます", data_dir)
+        for name, fields in (("changes.csv", CHANGE_FIELDS), ("alerts.csv", ALERT_FIELDS)):
+            (data_dir / name).unlink(missing_ok=True)
+            append_csv(data_dir / name, fields, [])
+        (data_dir / "run_log.csv").unlink(missing_ok=True)
+        (data_dir / "status.json").unlink()
+    elif mode == "real" and source == "sample":
+        raise ValueError(f"{data_dir} には本物の店舗の記録があります。見本は --data-dir と --state で別の場所を指定してください")
+
+
 def append_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
     is_new = not path.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +90,7 @@ def append_csv(path: Path, fields: list[str], rows: list[dict]) -> None:
         writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
         if is_new:
             writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({key: csv_safe(str(value)) for key, value in row.items()} for row in rows)
 
 
 def apply_changes(
@@ -128,6 +150,10 @@ def recheck_failed(
     return done, still_failed
 
 
+def double_added_text(added: str) -> str:
+    return f"2つ以上の店で在庫が増えました({added})。同じ入荷を両方に入れた場合は、1つの店で多い分を引いてください"
+
+
 def run(args: argparse.Namespace) -> int:
     data_dir = Path(args.data_dir)
     state_path = Path(args.state)
@@ -138,6 +164,7 @@ def run(args: argparse.Namespace) -> int:
     site_url = os.environ.get("SITE_URL", "")
 
     if args.source == "sample":
+        reset_sample_data(data_dir, args.source)
         store_list = sample_store.create_stores(state_path.parent / "sample_stores")
         primary = sample_store.PRIMARY
         if not args.no_orders:
@@ -146,6 +173,7 @@ def run(args: argparse.Namespace) -> int:
         settings = load_settings(args.config)
         store_list = build_stores(settings)
         primary = settings.primary
+        reset_sample_data(data_dir, args.source)
     stores = {store.id: store for store in store_list}
     names = {store.id: store.name for store in store_list}
 
@@ -178,10 +206,18 @@ def run(args: argparse.Namespace) -> int:
             reason = str(error) if isinstance(error, RuntimeError) else describe_error(error)
             log.error("%s の在庫を読めませんでした(%s)", store.name, reason)
             return finish(f"{store.name} の在庫を読めなかったため、同期を見送りました({reason})")
+        known_before = any(store.id in entry["stores"] for entry in state.get("skus", {}).values())
+        if known_before and not stocks[store.id] and not args.allow_large:
+            log.error("%s の商品が0件です", store.name)
+            return finish(
+                f"{store.name} の商品が、前回はあったのに1件も読めなかったため、同期を見送りました。"
+                "本当に商品をなくした場合は、--allow-large を付けて(GitHubでは「多くの変更を許す」を選んで)実行してください"
+            )
 
     plan = make_plan(stocks, state, primary)
     # 前の回が途中で止まり、まだ知らせていない売り越しがあれば、この回で知らせる
     plan.oversold.extend((sku, name, short) for sku, name, short in state.get("unreported_oversold", []))
+    plan.double_added.extend((sku, name, added) for sku, name, added in state.get("unreported_double_added", []))
     safety_message = ""
     if not args.allow_large:
         try:
@@ -210,6 +246,7 @@ def run(args: argparse.Namespace) -> int:
             write_json(state_path, progress() | {
                 "notified_unregistered": state.get("notified_unregistered", []),
                 "unreported_oversold": [list(entry) for entry in plan.oversold],
+                "unreported_double_added": [list(entry) for entry in plan.double_added],
             })
 
         def record(change: Change, written: bool | None) -> None:
@@ -261,6 +298,11 @@ def run(args: argparse.Namespace) -> int:
             "before": change.before, "after": change.after, "reason": change.reason,
         }
 
+    # 「確認のみ」では記録が進まず、同じ売り越しが毎回見つかる。前の回に知らせた分は、もう知らせない
+    last = read_json(status_path)
+    told = [] if args.apply or last.get("applied") is not False else [
+        (entry["sku"], entry["short"]) for entry in last.get("oversold", [])
+    ]
     data_dir.mkdir(parents=True, exist_ok=True)
     status_path.write_text(
         json.dumps(
@@ -295,6 +337,9 @@ def run(args: argparse.Namespace) -> int:
          "内容": f"在庫より {short}個多く売れました。注文の確認が必要です"}
         for sku, name, short in plan.oversold
     ] + [
+        {"日時": now, "種類": "入荷の二重入力の可能性", "SKU": sku, "商品名": name, "内容": double_added_text(added)}
+        for sku, name, added in plan.double_added
+    ] + [
         {"日時": now, "種類": "同期の失敗", "SKU": c.sku, "商品名": c.name, "内容": f"{names[c.store_id]}: {reason}"}
         for c, reason in failed
     ]
@@ -316,7 +361,9 @@ def run(args: argparse.Namespace) -> int:
 
     message = notify.build_message(
         now,
-        oversold=[f"{name}({sku}): {short}個不足。注文の確認が必要です" for sku, name, short in plan.oversold],
+        oversold=[f"{name}({sku}): {short}個不足。注文の確認が必要です"
+                  for sku, name, short in plan.oversold if (sku, short) not in told],
+        double_added=[f"{name}({sku}): {double_added_text(added)}" for sku, name, added in plan.double_added] if args.apply else [],
         unregistered=fresh if args.apply else [],
         failed=[f"{names[c.store_id]} {c.name}({c.sku}): {reason}" for c, reason in failed],
         site_url=site_url,

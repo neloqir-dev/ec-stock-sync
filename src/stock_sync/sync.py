@@ -54,6 +54,8 @@ class Plan:
     statuses: list[SkuStatus] = field(default_factory=list)
     oversold: list[tuple[str, str, int]] = field(default_factory=list)  # (SKU, 商品名, 足りない数)
     unregistered: list[tuple[str, str, str]] = field(default_factory=list)  # (SKU, 商品名, 店舗ID)
+    # (SKU, 商品名, 増えた数の説明)。同じ入荷を2つの店に入れた疑いがある商品
+    double_added: list[tuple[str, str, str]] = field(default_factory=list)
     state: dict = field(default_factory=dict)
 
     @property
@@ -109,17 +111,24 @@ def make_plan(stocks: dict[str, dict[str, StockItem]], state: dict, primary: str
             reason = REASON_FIRST
         else:
             # 前回からの差。マイナスは売れた数、プラスは足した数。初めて見つかった店舗は差を数えない
-            delta = sum(
+            deltas = [
                 item.quantity - baseline(previous, store_id, item.quantity)
                 for store_id, item in present.items()
                 if store_id in previous.get("stores", {})
-            )
+            ]
+            delta = sum(deltas)
+            added = [d for d in deltas if d > 0]
+            if len(added) > 1:
+                # 別々の入荷かもしれないので足し算はそのまま行い、人に確かめてもらう
+                plan.double_added.append((sku, name, "、".join(f"+{d}" for d in added)))
             shared = previous["shared"] + delta
-            if shared < 0:
-                plan.oversold.append((sku, name, -shared))
-                oversold = True
-                shared = 0
             reason = REASON_SOLD if delta < 0 else REASON_ADDED if delta > 0 else REASON_FIX
+
+        if shared < 0:
+            # マイナスの数は、ほかの店に広げない(初回に基準の店がマイナスの場合も同じ)
+            plan.oversold.append((sku, name, -shared))
+            oversold = True
+            shared = 0
 
         for store_id, item in present.items():
             if item.quantity != shared:
@@ -149,11 +158,12 @@ def check_safety(plan: Plan, state: dict, *, max_ratio: float = 0.5, min_count: 
     if not state.get("skus"):
         raise SafetyStop(
             f"初回の同期で {changed} 商品の在庫を書きかえることになります。"
-            "内容を確認のうえ、--allow-large を付けて実行してください"
+            "内容を確認のうえ、--allow-large を付けて(GitHubでは「多くの変更を許す」を選んで)実行してください"
         )
     raise SafetyStop(
         f"{total} 商品のうち {changed} 商品の在庫が一度に変わろうとしています。"
-        "店舗側の異常の可能性があるため、書き込みを止めました"
+        "店舗側の異常の可能性があるため、書き込みを止めました。"
+        "正しい変更なら、--allow-large を付けて(GitHubでは「多くの変更を許す」を選んで)実行してください"
     )
 
 
